@@ -1,0 +1,424 @@
+\documentclass[11pt,a4paper]{article}
+\pdfminorversion=7
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage{textcomp}
+\usepackage[margin=2.7cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{parskip}
+
+\definecolor{encre}{HTML}{1A2740}
+\definecolor{terra}{HTML}{C97A34}
+\definecolor{gristexte}{HTML}{444444}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=encre,
+  citecolor=encre,
+  urlcolor=terra,
+  pdftitle={Tarification MRH Occupant},
+  pdfauthor={TIDJANI Razak}
+}
+
+\titleformat{\section}{\normalfont\Large\bfseries\color{encre}}{\thesection}{1em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries\color{encre}}{\thesubsection}{1em}{}
+\titlespacing*{\section}{0pt}{1.6em}{0.9em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.3pt}
+\fancyhead[L]{\small\textcolor{gristexte}{Tarification MRH Occupant}}
+\fancyhead[R]{\small\textcolor{gristexte}{\thepage}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+
+\newcommand{\eur}{\,\texteuro{}}
+
+\begin{document}
+
+% ==============================================================================
+\begin{titlepage}
+\centering
+\vspace*{2.5cm}
+
+{\Large \textsc{Projet actuariat non-vie}}\\[0.3cm]
+{\small \textcolor{gristexte}{Modélisation, tarification et pilotage d'un portefeuille}}
+
+\vspace{2.8cm}
+
+{\color{encre}\rule{0.4\textwidth}{1pt}}\\[0.6cm]
+{\huge \bfseries \color{encre} Tarification d'un portefeuille\\[0.2cm] Multirisque Habitation Occupant}\\[0.6cm]
+{\large \color{terra} Arbitrage entre modèle linéaire généralisé et challengers Machine Learning}\\[0.6cm]
+{\color{encre}\rule{0.4\textwidth}{1pt}}
+
+\vspace{3cm}
+
+{\large TIDJANI Razak}
+
+\vspace{0.4cm}
+
+{\small \textcolor{gristexte}{Modélisation multi-péril GLM, GBM, Random Forest et GLM Tweedie\\
+Impact tarifaire ancien contre nouveau tarif, contrôle de non-régression recette et production}}
+
+\vfill
+
+{\small \textcolor{gristexte}{2026}}
+
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ==============================================================================
+\section{Introduction}
+
+Ce document présente les travaux menés sur un portefeuille de contrats Multirisque Habitation (MRH), segment Occupant, dans une optique à la fois actuarielle et data science. L'objectif n'est pas seulement de produire un tarif, mais de comparer deux façons de le construire : l'approche classique par modèle linéaire généralisé (GLM), qui reste la référence en tarification non-vie, et des approches de machine learning (forêts aléatoires, gradient boosting) souvent présentées comme plus performantes mais rarement questionnées sur leur réelle utilité en production.
+
+Le choix a été fait de travailler sur un portefeuille simulé plutôt que sur des données réelles. Cela demande une justification, tant la simulation peut sembler un exercice artificiel. En pratique, elle permet ici quelque chose qu'aucune donnée réelle ne permet : connaître la vraie structure du risque au moment de juger les modèles. Les coefficients qui gouvernent la fréquence de chaque garantie sont fixés à l'avance, avec des non-linéarités et des interactions volontaires. On peut donc vérifier, garantie par garantie, si le GLM retrouve cette structure, si le machine learning fait mieux, et sur quels points précisément. C'est un exercice de validation qu'on ne peut pas mener aussi proprement sur un portefeuille réel, où la vérité du risque n'est jamais observable.
+
+Le second axe du projet porte sur un sujet moins visible mais tout aussi central en production : le contrôle de non-régression entre le tarif validé en recette et celui effectivement appliqué en production. Un écart y a été injecté volontairement, localisé et quantifiable, pour illustrer la démarche de contrôle qu'un actuaire doit mener avant tout déploiement.
+
+L'ensemble des traitements (simulation, ajustement des modèles, calcul de prime, mesure d'impact, contrôle recette et production) est implémenté en R et exposé dans un tableau de bord Shiny permettant l'exploration interactive des résultats. Le présent rapport en reprend les principaux résultats de façon structurée.
+
+% ==============================================================================
+\section{Le portefeuille simulé}
+
+\subsection{Une structure de risque connue et vérifiable}
+
+Le portefeuille compte 120\,000 polices, générées avec une graine aléatoire fixe pour garantir la reproductibilité des résultats. Chaque police porte un jeu de variables tarifantes classiques en MRH : statut d'occupation (propriétaire ou locataire), type de logement (maison ou appartement), surface, nombre de pièces, ancienneté du bâti, étage, zone géographique (huit zones, notées 1 à 8, de risque croissant), densité de population de la zone, caractère principal ou secondaire de la résidence, capital mobilier assuré, formule de garantie (Éco, Confort, Excellence), présence d'une alarme, antécédents de sinistres et exposition au risque sur l'année.
+
+Sur ce portefeuille, 57,9 \% des assurés sont propriétaires occupants et 42,1 \% locataires. Les logements se répartissent en 53,7 \% d'appartements et 46,3 \% de maisons. La formule Confort domine largement avec 50,2 \% des contrats, contre 30,0 \% pour Éco et 19,8 \% pour Excellence. La surface moyenne s'établit à 89,9 m² (médiane à 85 m²) et l'ancienneté moyenne du bâti à 35,1 ans. Ces répartitions ont été calibrées pour rester dans des ordres de grandeur plausibles pour un portefeuille MRH français, sans prétendre reproduire un portefeuille réel.
+
+Six garanties sont modélisées séparément : dégâts des eaux, incendie, vol, bris de glace, climatique et catastrophes naturelles. Pour chacune, la sinistralité résulte d'un processus fréquence multiplié par sévérité : un nombre de sinistres tiré selon une loi de Poisson dont l'espérance dépend du profil de risque, et pour chaque sinistre un coût tiré selon une loi Gamma. Les prédicteurs linéaires qui pilotent la fréquence de chaque garantie sont écrits explicitement dans le code de simulation, avec des effets non linéaires (l'effet de la surface sur le risque dégâts des eaux suit une forme en U, les petits et les grands logements étant plus exposés que les logements de taille moyenne) et des interactions volontaires (le risque vol dépend du croisement entre la zone et le statut d'occupation, le risque climatique du croisement entre la zone et le type de logement). C'est précisément ce que les modèles devront retrouver, ou manquer, dans les sections suivantes.
+
+Un tarif ancien, volontairement plus grossier, est également simulé. Il segmente uniquement par formule, tranche de surface et macro-zone (trois classes), sans tenir compte de l'alarme, des antécédents ni de l'ancienneté fine. Cet ancien tarif sert de point de comparaison pour mesurer l'impact du passage au nouveau tarif GLM, en section~5.
+
+\subsection{Validation croisée entre structure injectée et fréquences observées}
+
+Avant même d'ajuster un modèle, on peut vérifier que la simulation se comporte comme prévu en comparant les fréquences observées aux fréquences de référence fixées dans le code. Le tableau~\ref{tab:freq_ref} rapproche les deux.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrr}
+\toprule
+Garantie & Fréquence de référence & Fréquence observée \\
+\midrule
+Dégâts des eaux & 0,0650 & 0,0665 \\
+Incendie        & 0,0018 & 0,0018 \\
+Vol             & 0,0120 & 0,0123 \\
+Bris de glace   & 0,0280 & 0,0277 \\
+Climatique      & 0,0140 & 0,0138 \\
+CatNat          & 0,0020 & 0,0020 \\
+\bottomrule
+\end{tabular}
+\caption{Fréquences de référence (paramètres de simulation) et fréquences réellement observées sur le portefeuille de 120\,000 polices.}
+\label{tab:freq_ref}
+\end{table}
+
+L'écart entre les deux colonnes reste de l'ordre du dixième de point, ce qui est cohérent avec la variabilité d'échantillonnage attendue sur un tel volume. Cette vérification est rarement mise en avant dans les rapports de tarification, mais elle est en réalité indispensable : un simulateur qui ne reproduit pas ses propres paramètres serait inutilisable pour juger quoi que ce soit en aval.
+
+\subsection{Un écart recette et production injecté volontairement}
+
+Deux variantes du tarif ancien sont calculées : une prime dite de recette et une prime dite de production. Sur les zones 7 et 8, une surprime zonier de 12 \% a été ajoutée à la prime de recette mais jamais répercutée dans la prime de production, reproduisant un scénario classique de correctif validé en recette et oublié, ou mal déployé, lors de la mise en production. Cet écart, entièrement maîtrisé puisqu'il a été injecté à la main, sert de cas d'école au module de contrôle présenté en section~6.
+
+% ==============================================================================
+\section{Méthodologie de modélisation}
+
+\subsection{Fréquence par garantie : Poisson et Binomiale Négative}
+
+Pour chaque garantie, la fréquence de sinistres est modélisée par un GLM à lien logarithmique, avec l'exposition en offset, sur un jeu de variables explicatives incluant le statut, le type de logement, la surface, l'ancienneté, l'étage, la zone, le logarithme de la densité, la résidence, le capital mobilier, la formule, l'alarme et les antécédents.
+
+La question de la loi à retenir, Poisson ou Binomiale Négative, se pose garantie par garantie. Le critère retenu combine trois éléments : la dispersion des résidus de Pearson doit dépasser 1,10, le gain d'AIC apporté par la Binomiale Négative doit excéder 10 points, et le test du rapport de vraisemblance doit être significatif au seuil de 5 \%. Les trois conditions doivent être réunies simultanément, ce qui évite de basculer vers une loi plus complexe sur la seule foi d'un test statistique rendu quasiment toujours significatif par la taille de l'échantillon.
+
+Cette prudence se justifie sur les données du portefeuille. Pour les dégâts des eaux, le test du rapport de vraisemblance est extrêmement significatif (p de l'ordre de 3.10$^{-12}$), ce qui inviterait mécaniquement à retenir la Binomiale Négative. Mais la dispersion mesurée n'est que de 1,02, autrement dit quasiment nulle en pratique : avec 120\,000 observations, même un excès de dispersion négligeable devient statistiquement détectable. Le critère combiné évite cet écueil et retient la loi de Poisson pour les six garanties, la dispersion restant partout comprise entre 0,94 et 1,07 (tableau~\ref{tab:dispersion}).
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrrl}
+\toprule
+Garantie & Dispersion & $\theta$ (Binomiale Négative) & Loi retenue \\
+\midrule
+Dégâts des eaux & 1,02 & 2,9   & Poisson \\
+Incendie        & 0,98 & 31,5  & Poisson \\
+Vol             & 1,07 & 65,9  & Poisson \\
+Bris de glace   & 0,99 & 288,3 & Poisson \\
+Climatique      & 1,07 & 97,2  & Poisson \\
+CatNat          & 0,94 & 22,8  & Poisson \\
+\bottomrule
+\end{tabular}
+\caption{Dispersion des résidus et paramètre $\theta$ de la Binomiale Négative ajustée à titre de comparaison, par garantie.}
+\label{tab:dispersion}
+\end{table}
+
+\subsection{Sélection de variables par stepAIC}
+
+Une sélection pas à pas bidirectionnelle (stepAIC) a été menée pour chaque garantie, en partant du modèle complet et en explorant l'ajout ou le retrait de variables selon leur contribution à l'AIC. Les résultats confirment que la structure de risque diffère sensiblement d'une garantie à l'autre, ce qui est cohérent avec la façon dont le portefeuille a été construit.
+
+Pour le vol, seuls le type de logement, l'ancienneté, l'étage, la densité logarithmique, la formule et les antécédents sont écartés : la zone, le statut, l'alarme, la résidence et le capital mobilier sont conservés, ce qui recoupe bien l'intuition métier (le vol dépend fortement de la zone, du statut d'occupant et de la présence d'une alarme). Pour l'incendie et le bris de glace en revanche, la sélection est beaucoup plus restrictive : la quasi-totalité des variables secondaires sont éliminées, ne laissant qu'un noyau de deux à trois prédicteurs réellement informatifs. Le gain d'AIC apporté par la sélection reste modeste dans tous les cas, de l'ordre de 10 à 20 points selon la garantie, ce qui indique que le modèle expert construit a priori sur les variables jugées pertinentes n'est jamais très loin du modèle sélectionné automatiquement.
+
+\subsection{Sévérité par garantie : GLM Gamma}
+
+Le coût moyen par sinistre est modélisé par un GLM Gamma à lien logarithmique, ajusté uniquement sur les polices ayant connu au moins un sinistre pour la garantie considérée. Les variables retenues sont le statut, le type de logement, la surface, l'ancienneté, la zone, la formule et les antécédents. Ce modèle n'est estimé que si au moins 200 sinistres sont disponibles pour la garantie ; en dessous de ce seuil, la garantie est jugée trop rare pour un ajustement stable et une sévérité moyenne de marché est utilisée à la place. Sur le portefeuille étudié, cette limite n'est jamais atteinte : même l'incendie, la garantie la plus rare avec 191 sinistres observés, dépasse largement le seuil.
+
+\subsection{Le modèle Tweedie comme alternative unifiée}
+
+Plutôt que de séparer fréquence et sévérité, le coût total annuel par police peut être modélisé directement par une loi de Tweedie, qui combine une masse ponctuelle en zéro (absence de sinistre) et une partie continue pour les polices sinistrées. Le paramètre de puissance $p$, qui gouverne la forme de cette loi composée, a été estimé par profil de vraisemblance sur un échantillon de 25\,000 polices : la valeur optimale trouvée est $p = 1,496$, avec un AIC de 67\,433. Une valeur de $p$ strictement comprise entre 1 et 2 confirme qu'on est bien face à une loi de Poisson composée avec des sinistres Gamma, ce qui valide a posteriori l'hypothèse de construction du simulateur. L'intervalle de confiance sur $p$ n'a pas pu être calculé numériquement sur cet échantillon, la fonction de profil de vraisemblance étant restée trop plate pour identifier ses bornes de façon fiable ; ce point resterait à retravailler avec un échantillon plus large si le Tweedie devait être retenu comme modèle de production.
+
+\subsection{Prime pure et prime commerciale}
+
+La prime pure d'une police résulte de la somme, sur les six garanties, du produit entre la fréquence prédite par le GLM et la sévérité prédite par le GLM Gamma correspondant. Pour se prémunir contre une modalité absente du jeu d'entraînement lors de la prédiction (ce qui peut arriver pour des combinaisons rares de variables), un mécanisme de repli substitue la fréquence ou la sévérité moyenne de la garantie plutôt que de laisser échouer le calcul. La prime commerciale s'obtient en appliquant un chargement de 28 \% à la prime pure, chargement qui couvre les frais de gestion et la marge commerciale.
+
+% ==============================================================================
+\section{Les challengers Machine Learning}
+
+\subsection{Random Forest et Gradient Boosting}
+
+Deux challengers sont mis en concurrence avec le GLM : une forêt aléatoire (package \texttt{ranger}) et un gradient boosting (package \texttt{gbm}), tous deux ajustés sur le même échantillon d'apprentissage que le GLM afin que la comparaison soit équitable. Les hyperparamètres ont fait l'objet d'un réglage par grille : pour la forêt aléatoire, le meilleur compromis trouvé retient un \texttt{mtry} de 3, une taille minimale de nœud de 200 et 300 arbres, pour une erreur quadratique hors sac de 977,7. Pour le gradient boosting, la grille retient un taux d'apprentissage de 0,05, une profondeur d'interaction de 3 et un minimum de 50 observations par nœud, avec un arrêt anticipé validé par validation croisée à la 84e itération.
+
+\subsection{Ce que révèle la comparaison sur le coût total agrégé}
+
+Sur le coût total annuel par police, en validation croisée à cinq blocs, les trois modèles se tiennent dans un mouchoir de poche (tableau~\ref{tab:comp_cv}). L'écart de Gini entre le meilleur (Random Forest, 0,3091) et le moins bon (GLM, 0,3055) représente environ 1,2 \%, ce qui est faible au regard de la variabilité qu'on peut attendre d'un rééchantillonnage. Un point mérite d'être souligné : le GLM affiche la meilleure calibration des trois modèles (erreur moyenne de 0,148 contre 0,153 pour le GBM et 0,162 pour la forêt aléatoire). Autrement dit, à pouvoir discriminant à peu près comparable, le GLM prédit un niveau de prime plus fidèle à la sinistralité observée par décile de risque. C'est un point souvent sous-estimé dans les comparaisons de modèles qui ne regardent que le pouvoir discriminant : un modèle qui classe bien les risques dans le bon ordre mais qui se trompe sur le niveau de prime à l'intérieur de chaque classe reste inutilisable tel quel en tarification.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+Modèle & RMSE & MAE & Gini & Erreur de calibration \\
+\midrule
+Random Forest & 977,1 & 274,5 & 0,3091 & 0,162 \\
+GBM           & 976,9 & 275,5 & 0,3057 & 0,153 \\
+GLM           & 977,2 & 274,7 & 0,3055 & 0,148 \\
+\bottomrule
+\end{tabular}
+\caption{Comparaison des trois modèles sur le coût total, validation croisée à cinq blocs (n = 60\,000).}
+\label{tab:comp_cv}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.55\textwidth]{figures/comparaison_gini.pdf}
+\caption{Indice de Gini des trois modèles sur un échantillon de test unique (à titre illustratif, hors validation croisée).}
+\end{figure}
+
+\subsection{Sur la fréquence d'un péril isolé, le résultat s'inverse}
+
+La comparaison précédente porte sur le coût total, qui agrège les six garanties : la structure de risque, en particulier les interactions injectées dans la simulation, s'y trouve diluée. En isolant la fréquence d'une seule garantie, le vol, où une interaction entre la zone et le statut d'occupation a été explicitement construite dans le simulateur, le classement s'inverse : le GLM obtient le meilleur Gini (0,4862), devant le GBM (0,4703) et la forêt aléatoire (0,4031). Ce résultat mérite d'être pris avec la prudence qui s'impose sur une seule garantie et un seul tirage aléatoire, mais il illustre un point qu'on aurait tort de généraliser trop vite : la supériorité du machine learning sur les interactions n'est pas automatique, elle dépend de la force du signal, de la taille de l'échantillon disponible pour cette garantie précise et du réglage des hyperparamètres. Sur le vol, la fréquence de sinistres reste rare (1\,301 sinistres observés sur 120\,000 polices), ce qui limite la capacité des arbres à apprendre une interaction fine sans sur-ajuster.
+
+\subsection{Importance des variables : impureté contre permutation}
+
+Deux mesures d'importance des variables ont été calculées pour la forêt aléatoire, et leur comparaison est instructive en soi. L'importance par impureté, calculée lors de l'entraînement initial, classe en tête l'exposition, la densité et le capital mobilier, trois variables continues à forte cardinalité. L'importance par permutation, calculée séparément lors du réglage des hyperparamètres, classe en tête la surface, la zone et le nombre de pièces. La zone, variable catégorielle à huit modalités, apparaît en deuxième position en permutation mais reste absente du sommet du classement par impureté.
+
+Ce n'est pas une anomalie mais un biais connu et documenté de l'importance par impureté, qui favorise structurellement les variables continues ou à forte cardinalité, simplement parce qu'elles offrent davantage de points de coupure possibles à chaque nœud de l'arbre. L'importance par permutation, qui mesure la dégradation de la performance du modèle quand une variable est mélangée aléatoirement, n'est pas sujette à ce biais et doit être préférée dès lors qu'on cherche à interpréter réellement la hiérarchie des variables plutôt qu'à simplement obtenir un score d'entraînement rapide.
+
+\subsection{Pourquoi le GLM reste le champion opérationnel}
+
+Au terme de cette comparaison, le GLM est retenu comme champion opérationnel, c'est à dire comme modèle destiné à la production, tandis que la forêt aléatoire et le gradient boosting sont conservés comme modèles de comparaison. Cette décision ne repose pas sur une supériorité systématique du GLM en pouvoir prédictif, puisqu'on vient de voir que ce n'est pas toujours le cas, mais sur un ensemble de critères propres à un contexte de production réglementé : l'interprétabilité directe des coefficients sous forme de multiplicateurs de prime, la possibilité de justifier chaque effet devant un régulateur ou un comité tarifaire, la stabilité du modèle face à de nouvelles données, et la meilleure calibration observée en validation croisée. Le rôle assigné au machine learning est différent : détecter des interactions ou des non-linéarités que le GLM à effets principaux ne capte pas, comme celle entre la zone et le statut d'occupation sur le risque vol, afin de les réintégrer explicitement dans le GLM sous forme de termes d'interaction. La structure de risque vraie n'est retrouvée que partiellement par cette démarche sur le portefeuille étudié, ce qui laisse une marge de progression pour des itérations ultérieures du modèle.
+
+% ==============================================================================
+\section{Résultats de la tarification}
+
+\subsection{Une lecture par garantie}
+
+Le tableau~\ref{tab:peril} rassemble, pour chacune des six garanties, la fréquence annuelle observée, la sévérité moyenne par sinistre, la prime pure qui en résulte et le nombre de sinistres sur lequel ces estimations reposent.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+Garantie & Fréquence & Sévérité moyenne & Prime pure & Sinistres observés \\
+\midrule
+Dégâts des eaux & 0,0665 & 1\,206\eur & 80,2\eur & 7\,042 \\
+Incendie        & 0,0018 & 9\,527\eur & 17,2\eur & 191 \\
+Vol             & 0,0123 & 2\,525\eur & 31,0\eur & 1\,301 \\
+Bris de glace   & 0,0277 & 348\eur    & 9,7\eur  & 2\,933 \\
+Climatique      & 0,0138 & 1\,685\eur & 23,2\eur & 1\,458 \\
+CatNat          & 0,0020 & 7\,277\eur & 14,7\eur & 214 \\
+\bottomrule
+\end{tabular}
+\caption{Fréquence, sévérité et prime pure par garantie.}
+\label{tab:peril}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/freq_peril.pdf}
+\caption{Fréquence annuelle observée, par garantie.}
+\end{figure}
+
+Cette lecture confirme la signature attendue d'un portefeuille MRH : les dégâts des eaux dominent très nettement en fréquence, l'incendie et les catastrophes naturelles restent rares mais coûteux quand ils surviennent, avec une sévérité moyenne sept à huit fois supérieure à celle des dégâts des eaux. Le bris de glace se situe à l'opposé, fréquent mais peu coûteux. Cette hétérogénéité entre garanties justifie a posteriori le choix de les modéliser séparément plutôt que de traiter le coût total comme un bloc homogène.
+
+\subsection{La prime pure et sa décomposition}
+
+La prime pure moyenne du portefeuille s'établit à 152,2\eur, avec une médiane à 124,7\eur, l'écart entre les deux traduisant l'asymétrie habituelle des distributions de prime en assurance non-vie, tirée vers le haut par une minorité de profils à risque élevé. Une fois le chargement de 28 \% appliqué, la prime commerciale moyenne atteint 194,9\eur.
+
+La décomposition par garantie (figure~\ref{fig:decomp}) montre que les dégâts des eaux représentent à eux seuls 46,5 \% de la prime pure totale, suivis du vol pour 18,0 \% et du climatique pour 13,4 \%. L'incendie et le CatNat, bien que rares, pèsent respectivement 9,4 \% et 7,0 \% de la prime, un poids disproportionné par rapport à leur fréquence qui illustre bien la logique de la tarification non-vie : ce sont les garanties à sinistralité rare et sévère, davantage que les garanties fréquentes et modérées, qui déterminent le besoin de solvabilité.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/prime_decomp.pdf}
+\caption{Décomposition de la prime pure moyenne par garantie.}
+\label{fig:decomp}
+\end{figure}
+
+% ==============================================================================
+\section{Impact du changement de tarif}
+
+\subsection{Gagnants et perdants}
+
+Le passage de l'ancien tarif segmenté au nouveau tarif GLM multi-péril redistribue sensiblement la charge entre assurés. 69,8 \% des polices voient leur prime baisser et 30,2 \% la voient augmenter. Ces mouvements ne sont pas anecdotiques : 22,0 \% du portefeuille subit une hausse de plus de 15 \%, et 58,4 \% bénéficie à l'inverse d'une baisse de plus de 15 \%. La figure~\ref{fig:impact} donne à voir cette distribution dans son ensemble.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/impact_hist.pdf}
+\caption{Distribution des variations de prime entre l'ancien et le nouveau tarif.}
+\label{fig:impact}
+\end{figure}
+
+Cette coexistence de gagnants et de perdants en proportions substantielles signe une re-segmentation du portefeuille plutôt qu'une hausse tarifaire généralisée : l'ancien tarif, qui ignorait l'alarme, les antécédents et l'ancienneté fine, sous-tarifait certains profils et sur-tarifait les autres. Le nouveau tarif corrige ces deux biais simultanément, ce qui explique l'ampleur des mouvements observés dans les deux sens.
+
+\subsection{Effet sur le chiffre d'affaires et sur le rapport sinistres sur primes}
+
+Le chiffre d'affaires du portefeuille passe de 26,87 millions d'euros sous l'ancien tarif à 23,39 millions sous le nouveau, soit une baisse de 13,0 \%. Le rapport sinistres sur primes (S/P), qui mesure la part de la prime effectivement consommée par la sinistralité, se dégrade en apparence, passant de 69,3 \% à 79,7 \%. Cette évolution demande cependant à être interprétée avec discernement plutôt que comme un signal négatif brut : l'ancien tarif surfacturait une partie du portefeuille de façon non justifiée par le risque réel, ce qui gonflait artificiellement le chiffre d'affaires sans gonfler la sinistralité réelle en face. Le nouveau tarif ramène la prime à un niveau plus fidèle au risque, ce qui mécaniquement réduit le chiffre d'affaires et fait remonter le S/P vers un niveau qui, à 79,7 \%, reste dans une zone de rentabilité technique acceptable compte tenu du chargement de 28 \% appliqué.
+
+\subsection{Une lecture par segment}
+
+Le tableau~\ref{tab:transferts} croise la formule de garantie et une macro-zone en trois classes (zone faible : 1 à 3, zone moyenne : 4 à 6, zone élevée : 7 et 8) pour situer où se concentrent les hausses et les baisses.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{llrr}
+\toprule
+Formule & Macro-zone & Variation moyenne & Polices \\
+\midrule
+Éco        & Faible  & $-$5,7 \%  & 14\,350 \\
+Éco        & Moyenne & $+$12,7 \% & 14\,493 \\
+Éco        & Élevée  & $+$57,4 \% & 7\,197  \\
+Confort    & Faible  & $-$29,8 \% & 23\,951 \\
+Confort    & Moyenne & $-$16,8 \% & 24\,349 \\
+Confort    & Élevée  & $+$16,3 \% & 11\,923 \\
+Excellence & Faible  & $-$43,7 \% & 9\,544  \\
+Excellence & Moyenne & $-$33,2 \% & 9\,358  \\
+Excellence & Élevée  & $-$7,5 \%  & 4\,835  \\
+\bottomrule
+\end{tabular}
+\caption{Variation moyenne de prime par formule et macro-zone.}
+\label{tab:transferts}
+\end{table}
+
+Le motif qui se dégage est cohérent avec la logique du nouveau tarif : les formules haut de gamme (Confort, Excellence) en zone faiblement exposée bénéficient des baisses les plus marquées, jusqu'à $-$43,7 \% pour Excellence en zone faible, parce que l'ancien tarif appliquait un forfait de formule sans tenir compte de la faible exposition géographique. À l'inverse, la formule Éco en zone élevée subit la hausse la plus forte du portefeuille, $+$57,4 \%, un segment que l'ancien tarif sous-évaluait nettement en ne combinant pas formule d'entrée de gamme et zone à risque.
+
+% ==============================================================================
+\section{Contrôle de non-régression recette et production}
+
+\subsection{Principe du contrôle}
+
+Avant tout déploiement d'un nouveau tarif, la pratique actuarielle impose de vérifier que la prime réellement appliquée en production correspond bien à celle validée en recette. Ce contrôle, souvent traité comme une simple formalité technique, est en réalité l'un des points de rupture les plus fréquents entre la théorie tarifaire et sa mise en œuvre effective : un correctif validé peut être mal déployé, partiellement appliqué, ou tout simplement oublié dans la chaîne de mise en production.
+
+Le contrôle mis en place ici compare, police par police, la prime de recette et la prime de production, et considère qu'il y a écart dès que la différence dépasse le plus grand des deux seuils suivants : 1 \% de la prime de recette, ou un centime d'euro (ce second seuil évite de classer comme écart de simples arrondis sur des primes très faibles).
+
+\subsection{Résultats et localisation de l'écart}
+
+Sur le portefeuille de 120\,000 polices, le taux de non-régression s'établit à 80,0 \%, ce qui signifie que 23\,955 polices présentent un écart entre recette et production, pour un montant matériel cumulé de $-$805\,659\eur (le signe négatif traduit une prime de production inférieure à la prime de recette). Ce taux est très en dessous du seuil de 99,9 \% généralement retenu pour autoriser une mise en production.
+
+La localisation de l'écart est immédiate et sans ambiguïté (figure~\ref{fig:controle}) : les zones 1 à 6 affichent un taux d'écart nul, tandis que les zones 7 et 8 concentrent 100 \% des polices en écart, pour un écart moyen respectif de $-$33,67\eur et $-$33,59\eur. Cette signature parfaitement circonscrite, plutôt qu'un écart diffus sur l'ensemble du portefeuille, pointe vers une cause unique et identifiable, à l'opposé d'un problème de qualité de données généralisé qui aurait nécessité une investigation beaucoup plus lourde.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/controle_zone.pdf}
+\caption{Part des polices en écart entre recette et production, par zone.}
+\label{fig:controle}
+\end{figure}
+
+Le diagnostic confirme ce que la localisation suggérait : la surprime zonier de 12 \% appliquée aux zones 7 et 8 a bien été validée en recette mais n'a jamais été répercutée en production. L'écart moyen observé, environ 34\eur, correspond à l'ordre de grandeur attendu pour une surprime de 12 \% sur une prime moyenne en zone à risque élevé, ce qui referme la boucle entre le diagnostic et le calcul.
+
+\subsection{Décision de mise en production}
+
+Sur la base d'un taux de non-régression de 80,0 \%, très inférieur au seuil de 99,9 \% requis, la décision rendue par le contrôle est un statut de non conformité (NO-GO) : la mise en production doit être suspendue tant que la surprime zonier n'a pas été correctement répercutée sur les zones concernées, et le contrôle devra être rejoué après correction avant tout nouveau passage en recette. Cette exigence de re-test après correction, plutôt qu'une simple correction ponctuelle en production, est ce qui distingue une démarche de contrôle rigoureuse d'un simple rattrapage au cas par cas.
+
+% ==============================================================================
+\section{Limites et pistes d'amélioration}
+
+Plusieurs limites méritent d'être signalées avec la même franchise que les résultats eux-mêmes.
+
+La comparaison entre GLM et machine learning, bien que menée avec un soin méthodologique réel (même échantillon d'apprentissage, réglage d'hyperparamètres par grille, validation croisée), repose sur un nombre limité de tirages aléatoires. Les écarts de Gini observés, souvent de l'ordre du point de pourcentage, sont probablement du même ordre de grandeur que la variance d'échantillonnage elle-même. Une conclusion plus robuste demanderait de répéter la comparaison sur plusieurs graines aléatoires et de raisonner sur des intervalles de confiance plutôt que sur des valeurs ponctuelles.
+
+L'intervalle de confiance du paramètre Tweedie n'a pas pu être estimé sur l'échantillon utilisé, ce qui laisse une incertitude sur la précision de $p = 1,496$. Un échantillon plus large, ou une grille de recherche plus fine autour de l'optimum, permettrait de lever ce point.
+
+La structure de risque vraie n'est retrouvée que partiellement par les modèles, y compris par le machine learning censé la détecter. Cela invite à ne pas surestimer la capacité des méthodes employées, aussi sophistiquées soient elles, à reconstituer intégralement un processus générateur complexe à partir d'un unique tirage de portefeuille, fût il de 120\,000 polices.
+
+Enfin, le portefeuille reste simulé. Les ordres de grandeur ont été calibrés pour rester plausibles au regard du marché français de la MRH, mais aucune donnée réelle n'a été utilisée pour les valider. La prochaine étape naturelle de ce travail serait de rejouer la même méthodologie sur un portefeuille réel, où la structure de risque vraie n'est justement plus connue à l'avance, ce qui changerait la nature de l'exercice de validation.
+
+% ==============================================================================
+\section{Conclusion}
+
+Ce travail visait à répondre à une question simple en apparence mais rarement tranchée aussi précisément faute de vérité terrain disponible : le machine learning apporte-t-il un gain suffisant pour justifier de remplacer le GLM en tarification MRH~? La réponse apportée ici est nuancée, et c'est probablement la conclusion la plus honnête qu'on puisse tirer d'un tel exercice. Sur le coût total agrégé, les trois modèles se valent à peu de choses près, le GLM conservant même l'avantage sur la calibration. Sur la fréquence d'une garantie isolée où une interaction a été volontairement construite, le résultat obtenu ici ne confirme pas systématiquement la supériorité attendue du machine learning, ce qui invite à la prudence plutôt qu'à la généralisation hâtive d'un résultat souvent présenté comme acquis dans la littérature.
+
+Le GLM a été retenu comme modèle de production pour des raisons qui dépassent la seule performance prédictive : l'interprétabilité de ses coefficients, la possibilité de les justifier devant un régulateur, et sa stabilité. Le machine learning garde un rôle utile, non pas comme remplaçant mais comme outil de diagnostic capable de révéler des structures que le GLM n'exprime pas explicitement, à charge ensuite pour l'actuaire de les réintégrer dans un modèle qui reste, lui, pleinement interprétable.
+
+Le second volet du projet, le contrôle de non-régression entre recette et production, rappelle un point souvent relégué au second plan derrière la sophistication des modèles : un tarif parfaitement calibré ne vaut rien s'il n'est pas correctement déployé. La détection et la localisation précise de l'écart injecté ici, en quelques lignes de code de comparaison plutôt qu'en modèle complexe, illustre qu'une part importante de la valeur ajoutée d'un actuaire en production se joue sur ce type de contrôle simple mais systématique, bien avant la question du choix entre GLM et machine learning.
+
+% ==============================================================================
+\newpage
+\appendix
+\section{Annexe A. Dictionnaire des variables}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{ll}
+\toprule
+Variable & Description \\
+\midrule
+\texttt{statut} & Propriétaire occupant ou locataire \\
+\texttt{type\_log} & Maison ou appartement \\
+\texttt{surface} & Surface habitable, en m² \\
+\texttt{nb\_pieces} & Nombre de pièces \\
+\texttt{anciennete} & Ancienneté du bâti, en années \\
+\texttt{etage} & Étage (0 pour les maisons) \\
+\texttt{zone} & Zone géographique, de 1 (faible risque) à 8 (risque élevé) \\
+\texttt{densite} & Densité de population de la zone \\
+\texttt{residence} & Résidence principale ou secondaire \\
+\texttt{capital\_mob} & Capital mobilier assuré, en euros \\
+\texttt{formule} & Formule de garantie : Éco, Confort ou Excellence \\
+\texttt{alarme} & Présence d'une alarme (0 ou 1) \\
+\texttt{antecedents} & Nombre d'antécédents de sinistres (0, 1 ou 2) \\
+\texttt{exposure} & Durée d'exposition au risque sur l'année, entre 0,05 et 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Annexe B. Hypothèses de simulation}
+
+Les fréquences et sévérités de référence utilisées pour construire le portefeuille simulé, pour un profil moyen, sont rassemblées dans le tableau ci-dessous. La sévérité suit une loi Gamma dont le paramètre de forme (colonne \og forme \fg{}) gouverne l'épaisseur de la queue de distribution : une valeur faible indique une queue lourde, avec un risque de sinistres extrêmes plus marqué.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+Garantie & Fréquence de référence & Sévérité moyenne & Forme (Gamma) \\
+\midrule
+Dégâts des eaux & 0,0650 & 1\,200\eur & 1,8 \\
+Incendie        & 0,0018 & 9\,000\eur & 0,7 \\
+Vol             & 0,0120 & 2\,500\eur & 1,4 \\
+Bris de glace   & 0,0280 & 350\eur    & 3,0 \\
+Climatique      & 0,0140 & 1\,600\eur & 1,2 \\
+CatNat          & 0,0020 & 6\,000\eur & 0,6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le chargement commercial appliqué à la prime pure est fixé à 28 \%, pour une cible implicite de rapport sinistres sur primes de 68 \%.
+
+\end{document}

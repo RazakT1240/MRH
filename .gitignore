@@ -20,3 +20,9 @@ Thumbs.db
 
 # Etat local ephemere d'outils (non lie au projet)
 .claude/scheduled_tasks.lock
+
+# Artefacts de compilation LaTeX (seuls .tex et .pdf sont verses)
+rapport/*.aux
+rapport/*.log
+rapport/*.out
+rapport/*.toc
