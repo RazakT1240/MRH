@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mrh-shiny",
+      "runtimeExecutable": "Rscript",
+      "runtimeArgs": ["-e", "shiny::runApp('app', port=8787, host='127.0.0.1', launch.browser=FALSE)"],
+      "port": 8787
+    }
+  ]
+}

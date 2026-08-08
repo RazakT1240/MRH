@@ -1,0 +1,10 @@
+name: mrh-tarification
+title:
+username: tidjanirazak
+account: tidjanirazak
+server: shinyapps.io
+hostUrl: https://api.shinyapps.io/v1
+appId: 17633857
+bundleId: 12306599
+url: https://tidjanirazak.shinyapps.io/mrh-tarification/
+version: 1

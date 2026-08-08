@@ -1,0 +1,22 @@
+# R / RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+*.Rproj.user
+
+# Artefacts de deploiement (regeneres par scripts/prepare_deploy.R)
+# -> copies de R/ et data/processed/, ne doivent jamais diverger de la source
+app/R/
+app/data/
+
+# rsconnect garde des infos de compte locales potentiellement sensibles
+# (seul le .dcf de metadonnees d'app est garde, cf. app/rsconnect/)
+rsconnect/packrat/
+
+# Fichiers systeme
+.DS_Store
+Thumbs.db
+
+# Etat local ephemere d'outils (non lie au projet)
+.claude/scheduled_tasks.lock
